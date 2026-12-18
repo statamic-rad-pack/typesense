@@ -55,10 +55,15 @@ Add the new driver to the `statamic/search.php` config file:
 ],
 ```
 
-You can optionally publish the config file for this package using:
+### Import Failures
 
-```
-php artisan vendor:publish --tag=statamic-typesense-config
+Typesense can reject single documents during a bulk import (for example on a schema type mismatch) while the import itself succeeds. By default, the driver logs these failures as a warning. To throw a `StatamicRadPack\Typesense\Exceptions\ImportFailedException` instead, set `throw_on_import_failure` on the driver or on a single index:
+
+```php
+'typesense' => [
+    'client' => [ /* ... */ ],
+    'throw_on_import_failure' => true,
+],
 ```
 
 ### Search Settings
