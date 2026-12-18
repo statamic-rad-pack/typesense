@@ -2,8 +2,10 @@
 
 namespace StatamicRadPack\Typesense\Tests\Unit;
 
+use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\Test;
 use Statamic\Facades;
+use StatamicRadPack\Typesense\Exceptions\ImportFailedException;
 use StatamicRadPack\Typesense\Tests\TestCase;
 use Typesense\Client;
 
@@ -162,5 +164,104 @@ class IndexTest extends TestCase
         $augmentedData = $index->extraAugmentedResultData($result);
 
         $this->assertSame(['search_highlight' => '<mark>Entry</mark> <mark>1</mark>'], $augmentedData);
+    }
+
+    #[Test]
+    public function it_logs_a_warning_when_documents_are_rejected_during_import()
+    {
+        $this->configureFailingIndex();
+
+        Log::spy();
+
+        Facades\Collection::make()
+            ->handle('pages')
+            ->title('Pages')
+            ->save();
+
+        Facades\Entry::make()
+            ->id('test-1')
+            ->collection('pages')
+            ->data(['title' => 'Entry 1'])
+            ->save();
+
+        Log::shouldHaveReceived('warning')
+            ->once()
+            ->withArgs(function ($message, $context) {
+                // The first save into a missing collection rebuilds the whole index,
+                // so the fixture entries can be rejected alongside test-1.
+                $failure = collect($context['failures'])->firstWhere('id', 'entry::test-1');
+
+                return str_contains($message, 'typesense_failing_index')
+                    && ! empty($failure['error']);
+            });
+    }
+
+    #[Test]
+    public function it_throws_when_documents_are_rejected_during_import_and_strict_mode_is_enabled()
+    {
+        $this->configureFailingIndex(['throw_on_import_failure' => true]);
+
+        Facades\Collection::make()
+            ->handle('pages')
+            ->title('Pages')
+            ->save();
+
+        try {
+            Facades\Entry::make()
+                ->id('test-1')
+                ->collection('pages')
+                ->data(['title' => 'Entry 1'])
+                ->save();
+
+            $this->fail('ImportFailedException was not thrown.');
+        } catch (ImportFailedException $e) {
+            $this->assertSame('typesense_failing_index', $e->index());
+            $this->assertNotEmpty(collect($e->failures())->firstWhere('id', 'entry::test-1')['error'] ?? null);
+        }
+    }
+
+    #[Test]
+    public function it_does_not_log_or_throw_when_all_documents_import_successfully()
+    {
+        config()->set('statamic.search.indexes.typesense_index.throw_on_import_failure', true);
+
+        Log::spy();
+
+        Facades\Collection::make()
+            ->handle('pages')
+            ->title('Pages')
+            ->save();
+
+        Facades\Entry::make()
+            ->id('test-1')
+            ->collection('pages')
+            ->data(['title' => 'Entry 1'])
+            ->save();
+
+        Log::shouldNotHaveReceived('warning');
+
+        $export = collect(json_decode('['.str_replace("\n", ',', Facades\Search::index('typesense_index')->getOrCreateIndex()->documents->export()).']'))->pluck('id');
+
+        $this->assertContains('entry::test-1', $export);
+    }
+
+    private function configureFailingIndex(array $config = [])
+    {
+        // Typesense will reject documents whose title is a string,
+        // since the schema declares it as an int32.
+        config()->set('statamic.search.indexes.typesense_failing_index', array_merge([
+            'driver' => 'typesense',
+            'searchables' => ['collection:pages'],
+            'settings' => [
+                'schema' => [
+                    'fields' => [
+                        [
+                            'type' => 'int32',
+                            'name' => 'title',
+                        ],
+                    ],
+                ],
+            ],
+        ], $config));
     }
 }

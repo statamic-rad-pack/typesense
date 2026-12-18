@@ -3,12 +3,14 @@
 namespace StatamicRadPack\Typesense\Typesense;
 
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Statamic\Contracts\Search\Searchable;
 use Statamic\Facades\Blink;
 use Statamic\Search\Documents;
 use Statamic\Search\Index as BaseIndex;
 use Statamic\Search\Result;
 use Statamic\Support\Arr;
+use StatamicRadPack\Typesense\Exceptions\ImportFailedException;
 use Typesense\Client;
 use Typesense\Collection as TypesenseCollection;
 use Typesense\Exceptions\ObjectNotFound;
@@ -59,7 +61,27 @@ class Index extends BaseIndex
 
     public function insertDocuments(Documents $documents)
     {
-        $this->getOrCreateIndex()->documents->import($documents->all(), ['action' => 'upsert']);
+        $results = $this->getOrCreateIndex()->documents->import($documents->all(), ['action' => 'upsert', 'return_id' => true]);
+
+        $failures = collect($results)->filter(fn ($result) => ! ($result['success'] ?? false))->values();
+
+        if ($failures->isEmpty()) {
+            return;
+        }
+
+        if (Arr::get($this->config, 'throw_on_import_failure', false)) {
+            throw new ImportFailedException($this->name, $failures->all());
+        }
+
+        Log::warning(sprintf('Typesense rejected %d document(s) during import into the [%s] index.', $failures->count(), $this->name), [
+            'failures' => $failures
+                ->take(10)
+                ->map(fn ($failure) => [
+                    'id' => $failure['id'] ?? null,
+                    'error' => $failure['error'] ?? null,
+                ])
+                ->all(),
+        ]);
     }
 
     protected function deleteIndex()

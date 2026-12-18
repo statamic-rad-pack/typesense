@@ -122,7 +122,7 @@ class ExistsTest extends TestCase
             ->andReturn(['name' => 'test']);
 
         $apiCall->shouldReceive('post')
-            ->with('/collections/test/documents/import', Mockery::any(), false, ['action' => 'upsert'])
+            ->with('/collections/test/documents/import', Mockery::any(), false, ['action' => 'upsert', 'return_id' => true])
             ->once()
             ->andReturn('{"success":true}');
 
